@@ -26,6 +26,24 @@ const ColorUtil = {
   },
   hexToOklab(str) { const rgb = ColorUtil.parseHex(str); return rgb ? ColorUtil.toOklab(rgb) : null; },
   dist: (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]),
+  // OKLab → 明るさ L・鮮やかさ C・色相 h（度）
+  toLch: lab => lab ? { L: lab[0], C: Math.hypot(lab[1], lab[2]), h: (Math.atan2(lab[2], lab[1]) * 180 / Math.PI + 360) % 360 } : null,
+  /**
+   * ペンライトで光らせたときの色の違い（同系色まとめ用）。a, b は toLch の値
+   *  - ペンライトは淡い色を白を混ぜて出すので、明るさの違いは軽く、色味の違いはそのまま数える
+   *  - 同じブロック（V2-1 と V2-3 など）は、スプシで同じ系統の色として選ばれているので近めに数える
+   *  - 黄と黄緑のように、少しの色相の差で色の名前が変わる境目はまたがない（Infinity）
+   */
+  penDist(a, b, sameBlock) {
+    if (!a || !b) return Infinity;
+    let dh = Math.abs(a.h - b.h); if (dh > 180) dh = 360 - dh;
+    const P = CONFIG.PEN_DISTANCE;
+    if (a.C >= P.CHROMA_MIN && b.C >= P.CHROMA_MIN && dh > P.SPLIT_TOLERANCE &&
+        P.HUE_SPLITS.some(s => (a.h < s) !== (b.h < s) && Math.abs(a.h - s) < 60 && Math.abs(b.h - s) < 60)) return Infinity;
+    const dH = 2 * Math.sqrt(a.C * b.C) * Math.sin(dh * Math.PI / 360);
+    const d = Math.hypot(P.LIGHTNESS_WEIGHT * (a.L - b.L), a.C - b.C, dH);
+    return sameBlock ? d * P.SAME_BLOCK : d;
+  },
   // "P2-3" → { prefix: "P", block: "P2" }
   parseCode(code) {
     const c = String(code || "").trim().toUpperCase();

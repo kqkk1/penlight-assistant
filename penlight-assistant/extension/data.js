@@ -149,15 +149,23 @@ class DataFetcher {
     return parts.length >= 2 && parts.every(p => [...p].length >= 3 && head(p) === head(parts[0])) ? parts : [];
   }
 
-  // 標準のスプシを使っているときは colors.json（1回の取得で全ブランド）、カスタムスプシIDのときは、これまで通りスプシをシートごとに読む
+  /**
+   * カラーデータの取得
+   *   ・標準: colors.json（配布版のスプシから作ったもの。1回の取得で全ブランド）
+   *   ・自分のスプシIDを設定しているとき: 配布版の色に、自分のスプシの色を重ねる（SheetOverlay）。
+   *     配布版でアイドルが増えたり色が直ったりしても、自分で変えていない部分には反映される
+   *   ・colors.json が読めないときは、スプシを直接読む（従来の方法）
+   */
   static async fetch(sheetName, force = false) {
     DataFetcher.lastError = false;
-    if (!localStorage.getItem(CONFIG.KEYS.ID)) {
-      const bundle = await DataFetcher.loadBundle(force);
-      if (bundle) { DataFetcher.applySheetList(bundle.sheets); DataFetcher.dataUpdatedAt = bundle.updatedAt || null; return bundle.items[sheetName] || []; }
-      // colors.json が読めないときは、スプシを直接読む（従来の方法）
-    }
-    return DataFetcher.fetchSheet(sheetName, force);
+    const own = localStorage.getItem(CONFIG.KEYS.ID);
+    const bundle = await DataFetcher.loadBundle(force);
+    if (bundle) { DataFetcher.applySheetList(bundle.sheets); DataFetcher.dataUpdatedAt = bundle.updatedAt || null; }
+    if (!own) return bundle ? (bundle.items[sheetName] || []) : DataFetcher.fetchSheet(sheetName, force);
+    const mine = await DataFetcher.fetchSheet(sheetName, force);
+    if (!bundle) return mine;
+    if (DataFetcher.lastError && !mine.length) DataFetcher.lastError = false;   // 自分のスプシが読めなくても、配布版の色で動かす
+    return SheetOverlay.merge(bundle.items[sheetName] || [], mine, sheetName);
   }
 
   // colors.json の取得（同時に呼ばれても1回だけ取りに行く）。取れなければ、期限切れでも前回のものを使う。どちらもなければ null
@@ -220,5 +228,72 @@ class DataFetcher {
       DataFetcher.lastError = true;
       return [];
     }
+  }
+}
+
+/**
+ * 配布版の色に、自分のスプシの色を重ねる
+ *   ・自分のスプシに書いた色（空のセルは配布版の色）を、配布版の同じ名前のアイドルに上書きする
+ *   ・配布版にいないアイドル（自分で足した行）は、そのまま追加する
+ *   ・配布版と色が違う行が「自分で変えた色」か「配布版のほうが後で直った色」かは、データだけでは分からない。
+ *     そこで、行ごとに「自分のスプシの値」と「どちらを使うか」を覚えておく（localStorage。スプシIDごと）
+ *       - 配布版と同じだった行 → 配布版に合わせる、と覚える。のちに配布版が直れば、その色になる
+ *       - 覚えたあとで自分のスプシの値が変わった行 → 自分で変えた色なので、自分の色を使う
+ *       - はじめて見る、配布版と違う行 → 確認待ち（pending）。決めるまでは、これまで通り自分の色を使う
+ */
+class SheetOverlay {
+  static FIELDS = ["c", "p_361", "p_56", "c_v", "p_v_361", "p_v_56"];
+  static pending = new Map();   // key → { key, brand, name, mine, base }（確認待ち。読み込んだブランドの分だけ）
+  static _choices = null; static _dirty = false;
+
+  static key(brand, name) { return `${brand}:${Utils.normalizeText(name)}`; }
+  static val(f, v) { v = String(v || "").trim(); return f === "c" || f === "c_v" ? v.toLowerCase() : v.toUpperCase(); }
+  static sig(it) { return SheetOverlay.FIELDS.map(f => SheetOverlay.val(f, it[f])).join("|"); }   // 自分のスプシの、その行の値（変わったかを見る用）
+  static storeKey() { return `${CONFIG.KEYS.OVERLAY}:${localStorage.getItem(CONFIG.KEYS.ID) || ""}`; }
+  static choices() {
+    if (!SheetOverlay._choices) { try { SheetOverlay._choices = JSON.parse(localStorage.getItem(SheetOverlay.storeKey())) || {}; } catch (e) { SheetOverlay._choices = {}; } }
+    return SheetOverlay._choices;
+  }
+  static save() {
+    if (!SheetOverlay._dirty) return;
+    try { localStorage.setItem(SheetOverlay.storeKey(), JSON.stringify(SheetOverlay.choices())); SheetOverlay._dirty = false; } catch (e) {}
+  }
+  static remember(key, u, keepMine) {
+    const ch = SheetOverlay.choices(), cur = ch[key];
+    if (cur && cur.u === u && !!cur.k === !!keepMine) return;
+    ch[key] = { u, k: keepMine ? 1 : 0 }; SheetOverlay._dirty = true;
+  }
+  /** 設定を変えたとき（スプシIDの変更など）に、覚えている内容を読み直す */
+  static reset() { SheetOverlay._choices = null; SheetOverlay._dirty = false; SheetOverlay.pending.clear(); }
+
+  static merge(base, mine, brand) {
+    const F = SheetOverlay.FIELDS, ch = SheetOverlay.choices();
+    const byName = new Map(mine.map(it => [Utils.normalizeText(it.n), it]));
+    const withMine = (b, m) => { const o = { ...b, custom: true }; F.forEach(f => { if (String(m[f] || "").trim()) o[f] = m[f]; }); return o; };
+    SheetOverlay.pending.forEach((v, k) => { if (v.brand === brand) SheetOverlay.pending.delete(k); });   // このブランドの確認待ちは、今の内容で数え直す
+    const out = base.map(b => {
+      const nk = Utils.normalizeText(b.n), m = byName.get(nk);
+      if (!m) return b;
+      byName.delete(nk);
+      const key = SheetOverlay.key(brand, b.n), u = SheetOverlay.sig(m);
+      SheetOverlay.pending.delete(key);
+      // 空のセルは配布版の色を使う。値が書いてあって、配布版と違うところだけを「違い」とみなす
+      const diff = F.some(f => String(m[f] || "").trim() && SheetOverlay.val(f, m[f]) !== SheetOverlay.val(f, b[f]));
+      if (!diff) { SheetOverlay.remember(key, u, false); return b; }
+      const c = ch[key];
+      if (c && c.u === u) return c.k ? withMine(b, m) : b;
+      if (c) { SheetOverlay.remember(key, u, true); return withMine(b, m); }   // 覚えたあとで自分のスプシを直した → 自分の色
+      SheetOverlay.pending.set(key, { key, brand, name: b.n, mine: withMine(b, m), base: b, u });
+      return withMine(b, m);
+    });
+    // 配布版にいない行（自分で足したアイドルなど）は、そのまま使う
+    byName.forEach(m => out.push({ ...m, custom: true }));
+    SheetOverlay.save();
+    return out;
+  }
+  /** 確認画面で決めた内容を覚える。decisions: [{ key, u, keepMine }] */
+  static decide(decisions) {
+    decisions.forEach(d => { SheetOverlay.remember(d.key, d.u, d.keepMine); SheetOverlay.pending.delete(d.key); });
+    SheetOverlay.save();
   }
 }

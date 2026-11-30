@@ -256,6 +256,20 @@ const PS_STYLES = `
   .ps-modal-input { width:100%; min-height:96px; padding:10px; margin-bottom:6px; border:1px solid var(--ps-line); border-radius:10px; background:var(--ps-bg); color:var(--ps-text); font-size:13px; line-height:1.6; outline:none; resize:vertical; }
   .ps-modal-input:focus { border-color:var(--ps-accent); }
   .ps-modal-kbd { font-size:11px; color:var(--ps-muted); margin-bottom:14px; }
+  #ps-modal.wide { width:520px; }
+  .ps-rv { white-space:normal; }
+  .ps-rv-lead { margin:0 0 8px; }
+  .ps-rv-all { display:flex; gap:14px; margin-bottom:6px; }
+  .ps-rv-list { display:flex; flex-direction:column; }
+  .ps-rv-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-top:1px solid var(--ps-line); }
+  .ps-rv-name { flex:1; min-width:0; color:var(--ps-text); font-weight:600; white-space:normal; overflow-wrap:anywhere; }
+  .ps-rv-brand { display:block; font-size:11px; font-weight:500; color:var(--ps-muted); }
+  .ps-rv-seg { flex-shrink:0; }
+  .ps-rv-seg > button { gap:6px; min-height:34px; }
+  .ps-rv-code { font-variant-numeric:tabular-nums; font-weight:500; opacity:.85; }
+  .ps-ovl { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:8px 0 0; padding:8px 10px; border-radius:10px; background:var(--ps-warn-soft); color:var(--ps-warn); font-size:12px; font-weight:600; line-height:1.5; }
+  .ps-ovl .ps-btn { min-height:28px; padding:0 10px; font-size:12px; margin-left:auto; }
+  @media (max-width: 480px) { .ps-rv-row { flex-direction:column; align-items:stretch; gap:6px; } .ps-rv-seg > button { min-height:40px; } }
   .ps-modal-actions { display:flex; justify-content:flex-end; gap:8px; }
   .ps-modal-actions .ps-btn { min-height:38px; padding:0 18px; font-size:13px; }
 

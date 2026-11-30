@@ -5,7 +5,7 @@
  */
 "use strict";
 
-const CURRENT_VERSION = "4.6.4";
+const CURRENT_VERSION = "4.7.0";
 
 const CONFIG = {
   GITHUB_REPO: "kqkk1/penlight-assistant",
@@ -13,15 +13,23 @@ const CONFIG = {
   // 標準のスプシの内容を GitHub Actions が書き出したファイル（tools/build-colors.js）。カスタムスプシIDのときは使わず、スプシを直接読む
   COLORS_URL: "https://cdn.jsdelivr.net/gh/kqkk1/penlight-assistant@main/penlight-assistant/data/colors.json",
   SHEETS: ["765AS", "ミリオン", "学マス", "デレマス", "シャニマス", "SideM", "876", "その他"],
-  KEYS: { FAV: "ps_fav_idols_v2", ID: "ps_custom_sheet_id", PEN: "ps_pen_mode", DUP: "ps_merge_dup", SORT: "ps_sort_mode", MERGE: "ps_merge_mode", STRENGTH: "ps_family_strength", BUNDLE: "ps_cache_colors", QUEUE: "ps_saved_queue", THEME: "ps_theme" },
+  KEYS: { FAV: "ps_fav_idols_v2", ID: "ps_custom_sheet_id", PEN: "ps_pen_mode", DUP: "ps_merge_dup", SORT: "ps_sort_mode", MERGE: "ps_merge_mode", STRENGTH: "ps_family_strength", BUNDLE: "ps_cache_colors", QUEUE: "ps_saved_queue", THEME: "ps_theme", OVERLAY: "ps_sheet_overlay" },
   CACHE_EXPIRY: 24 * 60 * 60 * 1000,
   QUEUE_EXPIRY: 12 * 60 * 60 * 1000, // 追加予定を、ページを開き直しても戻せる時間
   MAX_COLORS: 50,
   TITLE_MAX: 12, // 公式サイトのタイトル欄の文字数上限
-  // 同系色まとめのしきい値（OKLab距離）。グループ内の全員がこの距離以内のときだけまとめる
+  // 同系色まとめのしきい値（ColorUtil.penDist の距離）。グループ内の全員がこの距離以内のときだけまとめる
   FAMILY_THRESHOLDS: {
-    "361": { weak: 0.04, medium: 0.09, strong: 0.12 },
-    "56":  { weak: 0.06, medium: 0.10, strong: 0.15 }
+    "361": { weak: 0.03, medium: 0.065, strong: 0.10 },
+    "56":  { weak: 0.05, medium: 0.08,  strong: 0.12 }
+  },
+  // 同系色まとめの色の測り方（ColorUtil.penDist）
+  PEN_DISTANCE: {
+    LIGHTNESS_WEIGHT: 0.5, // 明るさの違いの重み（ペンライトでは色味の違いより目立たないので軽くする）
+    SAME_BLOCK: 0.6,       // 同じブロック（V2-1 と V2-3 など）同士の距離に掛ける値
+    HUE_SPLITS: [117],     // またがない色相の境目（度）。117 = 黄と黄緑の境目
+    SPLIT_TOLERANCE: 4,    // 境目をはさんでいても、色相の差がこれ以下ならまたいでよい（ほぼ同じ色が分かれないように）
+    CHROMA_MIN: 0.04       // これより鮮やかさが低い色（白・灰色に近い色）は、境目の判定をしない
   },
   // まとめの選択肢（設定画面に左から並ぶ）。保存の形式は以前と同じ（mergeMode と familyStrength）
   MERGE_OPTIONS: [

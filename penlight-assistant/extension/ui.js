@@ -142,7 +142,8 @@ class UIManager {
       const opener = document.activeElement;
 
       titleEl.textContent = opts.title || "お知らせ";
-      msgEl.textContent = opts.message || "";
+      if (opts.body) msgEl.replaceChildren(opts.body); else msgEl.textContent = opts.message || "";
+      modal.classList.toggle("wide", !!opts.wide);
       
       if (opts.isPrompt) {
         inputEl.style.display = "block";
@@ -263,8 +264,9 @@ class UIManager {
             <div class="ps-sec">
               <div class="ps-sec-title">カラーデータ</div>
               <span id="ps-data-info" class="ps-note"></span>
-              <label class="ps-note" for="ps-sheet-id">自分のスプレッドシートを使う（ID）</label>
+              <label class="ps-note" for="ps-sheet-id">自分のスプレッドシートの色を重ねる（ID）</label>
               <div style="display:flex;gap:6px;"><input type="text" id="ps-sheet-id" class="ps-input" style="flex:1;min-width:0;" placeholder="空欄で標準のデータ" value="${Utils.escapeHtml(customId)}"><button type="button" id="ps-sheet-save" class="ps-btn ps-btn-primary">適用</button></div>
+              <div class="ps-note">配布版の色に、自分のスプレッドシートで変えた色を重ねます。色を変えたアイドルの行だけでも使えて、空のセルは配布版の色になります。配布版でアイドルが増えたり色が直ったりしたときも、自分で変えていない部分には反映されます。</div>
             </div>
           </div>
           <div id="ps-main">
@@ -286,6 +288,7 @@ class UIManager {
                 <button type="button" id="ps-qdone" class="ps-btn ps-btn-sm">${psIcon("chevron")}一覧に戻る</button>
               </div>
             </div>
+            <div id="ps-ovl" class="ps-ovl" style="display:none;" role="status"></div>
             <div class="ps-tools">
               <select id="ps-b" class="ps-input" aria-label="ブランド">${this.brandOptionsHTML()}</select>
               <div class="ps-search">${psIcon("search")}<input type="search" id="ps-search" class="ps-input" placeholder="名前で検索" title="全ブランドから名前で検索" aria-label="全ブランドから名前で検索"></div>
@@ -332,7 +335,7 @@ class UIManager {
       optBtn: get("ps-toggle-opt"), optPanel: get("ps-opt-panel"), optClose: get("ps-opt-close"), mergeHint: get("ps-merge-hint"), meter: get("ps-meter"),
       themeBtns: document.querySelectorAll("#ps-m [data-theme]"),
       sid: get("ps-sheet-id"), save: get("ps-sheet-save"), qTog: get("ps-queue-toggle"), qDots: get("ps-qdots"), qFoot: get("ps-qfoot"), chips: get("ps-unit-chips"),
-      sa: get("ps-sa"), ca: get("ps-ca"), dataInfo: get("ps-data-info")
+      sa: get("ps-sa"), ca: get("ps-ca"), dataInfo: get("ps-data-info"), ovl: get("ps-ovl")
     };
   }
 
@@ -378,8 +381,8 @@ class UIManager {
       const val = e.sid.value.trim();
       val ? localStorage.setItem(CONFIG.KEYS.ID, val) : localStorage.removeItem(CONFIG.KEYS.ID);
       this.showToast(val ? "カスタムIDを適用しました。\nデータを再取得します。" : "デフォルトに戻しました。\nデータを再取得します。");
-      DataFetcher.clearCache();
-      s.cache = {}; this.app.loadData(true);
+      DataFetcher.clearCache(); SheetOverlay.reset();
+      s.cache = {}; this.app.loadData(true).then(() => this.app.checkOverlay());
     };
     
     e.search.oninput = ev => this.setSearch(ev.target.value);
@@ -392,7 +395,8 @@ class UIManager {
       this.app.loadData(false);
     };
     
-    e.reload.onclick = () => { DataFetcher.clearCache(); s.cache = {}; this.app.loadData(true); };
+    e.reload.onclick = () => { DataFetcher.clearCache(); s.cache = {}; this.app.loadData(true).then(() => this.app.checkOverlay()); };
+    e.ovl.onclick = ev => { if (ev.target.closest("[data-ovl-review]")) this.openOverlayReview(); };
     e.sa.onclick = () => { s.getVisibleList().forEach(it => { const key = `${it.brand}:${it.n}`; if (!s.selected.has(key)) s.selected.set(key, { ...it, selectOrder: ++s.counter }); }); this.renderQueue(); this.renderList(); };
     e.ca.onclick = () => { (s.searchQuery ? s.getVisibleList() : (s.cache[s.currentBrand] || [])).forEach(it => s.selected.delete(`${it.brand}:${it.n}`)); this.renderQueue(); this.renderList(); };
     e.clear.onclick = async () => {
@@ -718,9 +722,60 @@ class UIManager {
   // 「その他」に、いま使っているカラーデータの種類と更新日時を出す（問い合わせ・確認用）
   updateDataInfo() {
     const el = this.els.dataInfo; if (!el) return;
-    if (localStorage.getItem(CONFIG.KEYS.ID)) { el.textContent = "カラーデータ: カスタムのスプレッドシートから読込中"; return; }
     const d = DataFetcher.dataUpdatedAt ? new Date(DataFetcher.dataUpdatedAt) : null;
-    el.textContent = d && !isNaN(d) ? `カラーデータ: ${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")} 更新` : "カラーデータ: スプレッドシートから直接読込中";
+    const when = d && !isNaN(d) ? `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")} 更新` : "";
+    if (localStorage.getItem(CONFIG.KEYS.ID)) {
+      el.textContent = when ? `カラーデータ: 配布版（${when}）に、自分のスプレッドシートの色を重ねています` : "カラーデータ: 自分のスプレッドシートから読込中";
+      return;
+    }
+    el.textContent = when ? `カラーデータ: ${when}` : "カラーデータ: スプレッドシートから直接読込中";
+  }
+
+  // 自分のスプシと配布版で色が違うアイドルがいるときの案内（一覧の上）
+  renderOverlayNote() {
+    const el = this.els.ovl; if (!el) return;
+    const n = localStorage.getItem(CONFIG.KEYS.ID) ? SheetOverlay.pending.size : 0;
+    el.style.display = n ? "flex" : "none";
+    el.innerHTML = n ? `<span>自分のスプレッドシートで、配布版と色が違うアイドルが${n}名います</span><button type="button" class="ps-btn ps-btn-sm" data-ovl-review>確認する</button>` : "";
+  }
+
+  /**
+   * 配布版と色が違うアイドルの確認画面。1名ずつ「自分の色」か「配布版の色」かを選ぶ
+   * 決めた内容は覚えておくので、同じ行について次からは聞かない（自分のスプシを直したときや、配布版にない違いが出たときだけ、また聞く）
+   */
+  async openOverlayReview() {
+    const s = this.store, items = [...SheetOverlay.pending.values()];
+    if (!items.length) { this.renderOverlayNote(); return; }
+    const esc = Utils.escapeHtml, pen = it => s.getActivePen(it) || "--";
+    const variantOnly = it => ["c", "p_361", "p_56"].every(f => SheetOverlay.val(f, it.mine[f]) === SheetOverlay.val(f, it.base[f]));
+    const opt = (it, side, label) => {
+      const v = it[side], vo = variantOnly(it), col = Utils.safeColor(vo ? (v.c_v || v.c) : v.c), code = vo ? (s.penMode === "56" ? v.p_v_56 : v.p_v_361) || "--" : pen(v);
+      return `<button type="button" data-pick="${side}" aria-pressed="${side === "mine"}" class="${side === "mine" ? "active" : ""}"><span class="ps-swatch" style="background:${col};"></span>${label}<span class="ps-rv-code">${esc(code)}</span></button>`;
+    };
+    const body = document.createElement("div");
+    body.className = "ps-rv";
+    body.innerHTML = `<p class="ps-rv-lead">自分で変えた色は「自分」、配布版で直った色を使いたいものは「配布版」を選んでください。決めた内容は覚えておくので、次からは聞きません。</p>
+      <div class="ps-rv-all"><button type="button" class="ps-linkbtn" data-all="mine">すべて自分の色</button><button type="button" class="ps-linkbtn" data-all="base">すべて配布版</button></div>
+      <div class="ps-rv-list">${items.map(it => `<div class="ps-rv-row" data-key="${esc(it.key)}">
+        <div class="ps-rv-name">${esc(it.name)}<span class="ps-rv-brand">${esc(it.brand)}${variantOnly(it) ? "・特殊色" : ""}</span></div>
+        <div class="ps-seg ps-rv-seg" role="group" aria-label="${esc(it.name)}の色">${opt(it, "mine", "自分")}${opt(it, "base", "配布版")}</div>
+      </div>`).join("")}</div>`;
+    const pick = (row, side) => row.querySelectorAll("[data-pick]").forEach(b => { const on = b.dataset.pick === side; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on); });
+    body.onclick = ev => {
+      const b = ev.target.closest("[data-pick]"); if (b) { pick(b.closest(".ps-rv-row"), b.dataset.pick); return; }
+      const all = ev.target.closest("[data-all]")?.dataset.all; if (all) body.querySelectorAll(".ps-rv-row").forEach(r => pick(r, all));
+    };
+    const ok = await this.openModal({ title: `配布版と色が違うアイドル（${items.length}名）`, body, wide: true, okText: "この内容で決める", cancelText: "あとで" });
+    if (!ok) return;
+    const byKey = new Map(items.map(it => [it.key, it]));
+    const decisions = [...body.querySelectorAll(".ps-rv-row")].map(r => {
+      const it = byKey.get(r.dataset.key), side = r.querySelector("[data-pick].active")?.dataset.pick || "mine";
+      return { key: it.key, u: it.u, keepMine: side === "mine" };
+    });
+    SheetOverlay.decide(decisions);
+    const toBase = decisions.filter(d => !d.keepMine).length;
+    await this.app.reapplyColors();
+    this.showToast(toBase ? `${toBase}名を配布版の色にしました。` : "自分の色のまま使います。");
   }
 
   renderUnitChips() {

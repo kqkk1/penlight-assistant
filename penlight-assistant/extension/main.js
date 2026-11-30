@@ -20,7 +20,23 @@ class App {
       const fromUrl = await this.checkUrlAutoExtract();
       if (!fromUrl) await this.restoreSelection();
       this.ui.queueReady = true; this.ui.renderQueue();
+      this.checkOverlay();
     }
+  }
+  // 自分のスプシを使っているとき、全ブランドを読み込んで、配布版と色が違うアイドルがいれば一覧の上で知らせる
+  async checkOverlay() {
+    if (!localStorage.getItem(CONFIG.KEYS.ID)) { this.ui.renderOverlayNote(); return; }
+    await this.ensureAllLoaded();
+    this.ui.renderOverlayNote();
+  }
+  // 確認画面で決めたあと、色を重ね直して、一覧と追加予定に反映する（スプシは読み直さない）
+  async reapplyColors() {
+    this.store.cache = {};
+    await this.loadData(false);
+    await this.ensureAllLoaded();
+    const s = this.store;
+    s.selected.forEach((v, key) => { const it = s.findItem(key); if (it) s.selected.set(key, { ...it, selectOrder: v.selectOrder }); });
+    this.ui.renderQueue(); this.ui.renderList(); this.ui.renderOverlayNote();
   }
   async loadData(force = false) {
     if (!this.store.cache[this.store.currentBrand] || force) {

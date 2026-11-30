@@ -11,7 +11,8 @@ class ColorGrouper {
     const is361 = store.penMode !== "56";
     const entries = targets.map((it, idx) => {
       const sp = store.getActiveSpec(it);
-      return { it, idx, pen: sp.pen, lab: sp.pen !== "--" ? ColorUtil.hexToOklab(sp.hex) : null, code: ColorUtil.parseCode(sp.pen) };
+      const lab = sp.pen !== "--" ? ColorUtil.hexToOklab(sp.hex) : null;
+      return { it, idx, pen: sp.pen, lab, lch: ColorUtil.toLch(lab), code: ColorUtil.parseCode(sp.pen) };
     });
 
     // 1) 初期グループ: 同じペンラコード同士
@@ -70,14 +71,16 @@ class ColorGrouper {
     return out;
   }
 
+  static dist(x, y) { return ColorUtil.penDist(x.lch, y.lch, x.code.block === y.code.block); }
+
   // 完全連結: 2グループ間で最も離れたメンバー同士の距離（色が読めない場合はまとめない）
   static linkage(a, b) {
     let max = -1;
     for (const x of a) {
-      if (!x.lab) continue;
+      if (!x.lch) continue;
       for (const y of b) {
-        if (!y.lab) continue;
-        const d = ColorUtil.dist(x.lab, y.lab);
+        if (!y.lch) continue;
+        const d = ColorGrouper.dist(x, y);
         if (d > max) max = d;
       }
     }
@@ -89,13 +92,14 @@ class ColorGrouper {
     const base = { members: members.map(m => m.it), pens: members.map(m => m.pen).filter(p => p !== "--"), firstIdx: first.idx };
     if (members.length === 1) return { ...base, n: first.it.n, pen: first.pen, label: "" };
 
-    // 代表ボタン: OKLab重心に最も近いメンバーのコード
-    let rep = first;
-    const withLab = members.filter(m => m.lab);
-    if (withLab.length) {
-      const c = [0, 1, 2].map(k => withLab.reduce((s, m) => s + m.lab[k], 0) / withLab.length);
-      rep = withLab.reduce((best, m) => ColorUtil.dist(m.lab, c) < ColorUtil.dist(best.lab, c) ? m : best);
-    }
+    // 代表ボタン（登録する色）: メンバーに一番多いコード。同数のときは、ほかのメンバーとの色の違いの合計が一番小さいコード
+    //   （黄色の人が多いグループが、1人だけの別の色で登録されないように）
+    const byPen = new Map();
+    members.forEach(m => { if (m.pen !== "--") byPen.set(m.pen, (byPen.get(m.pen) || 0) + 1); });
+    const top = Math.max(0, ...byPen.values());
+    const spread = m => members.reduce((s, o) => s + (m.lch && o.lch && o !== m ? ColorGrouper.dist(m, o) : 0), 0);
+    const cands = members.filter(m => m.pen !== "--" && byPen.get(m.pen) === top);
+    const rep = cands.length ? cands.reduce((best, m) => spread(m) < spread(best) ? m : best) : first;
     // ラベル（プレビューのツールチップ用）: グループ内で最も多い56色ブロック名
     const counts = new Map();
     members.forEach(m => counts.set(m.code.block, (counts.get(m.code.block) || 0) + 1));

@@ -746,18 +746,21 @@ class UIManager {
   async openOverlayReview() {
     const s = this.store, items = [...SheetOverlay.pending.values()];
     if (!items.length) { this.renderOverlayNote(); return; }
-    const esc = Utils.escapeHtml, pen = it => s.getActivePen(it) || "--";
-    const variantOnly = it => ["c", "p_361", "p_56"].every(f => SheetOverlay.val(f, it.mine[f]) === SheetOverlay.val(f, it.base[f]));
+    const esc = Utils.escapeHtml, L = SheetOverlay.LABELS;
+    // ボタンには、違う項目のうち一番大事なもの（今のペンライトのコード → もう一方のコード → カラー → 特殊色）の値を出す
+    const order = s.penMode === "56" ? ["p_56", "p_361", "c", "p_v_56", "p_v_361", "c_v"] : ["p_361", "p_56", "c", "p_v_361", "p_v_56", "c_v"];
+    const mainOf = it => order.find(f => SheetOverlay.diffFields(it).includes(f)) || order[0];
     const opt = (it, side, label) => {
-      const v = it[side], vo = variantOnly(it), col = Utils.safeColor(vo ? (v.c_v || v.c) : v.c), code = vo ? (s.penMode === "56" ? v.p_v_56 : v.p_v_361) || "--" : pen(v);
-      return `<button type="button" data-pick="${side}" aria-pressed="${side === "mine"}" class="${side === "mine" ? "active" : ""}"><span class="ps-swatch" style="background:${col};"></span>${label}<span class="ps-rv-code">${esc(code)}</span></button>`;
+      const v = it[side], f = mainOf(it), variant = /_v/.test(f);
+      const col = Utils.safeColor(variant ? (v.c_v || v.c) : v.c), shown = !v[f] ? "--" : /^c/.test(f) ? "#" + String(v[f]).replace(/^#/, "").toUpperCase() : v[f];
+      return `<button type="button" data-pick="${side}" aria-pressed="${side === "mine"}" class="${side === "mine" ? "active" : ""}"><span class="ps-swatch" style="background:${col};"></span>${label}<span class="ps-rv-code">${esc(shown)}</span></button>`;
     };
     const body = document.createElement("div");
     body.className = "ps-rv";
     body.innerHTML = `<p class="ps-rv-lead">自分で変えた色は「自分」、配布版で直った色を使いたいものは「配布版」を選んでください。決めた内容は覚えておくので、次からは聞きません。</p>
       <div class="ps-rv-all"><button type="button" class="ps-linkbtn" data-all="mine">すべて自分の色</button><button type="button" class="ps-linkbtn" data-all="base">すべて配布版</button></div>
       <div class="ps-rv-list">${items.map(it => `<div class="ps-rv-row" data-key="${esc(it.key)}">
-        <div class="ps-rv-name">${esc(it.name)}<span class="ps-rv-brand">${esc(it.brand)}${variantOnly(it) ? "・特殊色" : ""}</span></div>
+        <div class="ps-rv-name">${esc(it.name)}<span class="ps-rv-brand">${esc(it.brand)}・違い: ${SheetOverlay.diffFields(it).map(f => L[f]).join("、")}</span></div>
         <div class="ps-seg ps-rv-seg" role="group" aria-label="${esc(it.name)}の色">${opt(it, "mine", "自分")}${opt(it, "base", "配布版")}</div>
       </div>`).join("")}</div>`;
     const pick = (row, side) => row.querySelectorAll("[data-pick]").forEach(b => { const on = b.dataset.pick === side; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on); });

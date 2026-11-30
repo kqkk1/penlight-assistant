@@ -114,7 +114,9 @@ class DataFetcher {
   static parseRows(rows, sheetName) {
     if (!rows || rows.length <= 1) return [];
     const items = [], seen = new Set();
-    const ext = r => r ? (r.match(/[A-Za-z]+[0-9]+(?:-[0-9]+)?/)?.[0].toUpperCase() || r.replace(/\s*△.*/, "").trim()) : "";
+    // ペンラコードは、全角（Ｇ２－１）や、いろいろな横棒（－ − ‐ など）で書かれていても、半角の「G2-1」として読む
+    const half = r => r.normalize("NFKC").replace(/[‐‑‒–—―−ー]/g, "-");
+    const ext = r => r ? (half(r).match(/[A-Za-z]+[0-9]+(?:-[0-9]+)?/)?.[0].toUpperCase() || r.replace(/\s*△.*/, "").trim()) : "";
     const clean = c => c ? c.replace(/^"|"$/g, "").trim() : "";
     for (let i = 1; i < rows.length; i++) {
       const cols = rows[i]; if (cols.length < 3) continue;
@@ -131,7 +133,7 @@ class DataFetcher {
           : (/ブランド|プロダクション|学園/.test(name) ? "brand" : /事務員|社長/.test(name) ? "staff" : "idol");
         const aliases = [...new Set([...DataFetcher.jointNames(name), ...clean(cols[9]).split(/[,、，\n]+/)].map(a => a.trim()))].filter(a => a && a !== name);
         seen.add(name);
-        items.push({ n: name, c: clean(cols[1]), p_361: p361, p_56: p56, unit, c_v: clean(cols[5]), p_v_361: ext(clean(cols[6])), p_v_56: ext(clean(cols[7])), sort_code: sortCode, brand: sheetName, role, rawIndex: i, ...(aliases.length ? { aliases } : {}) });
+        items.push({ n: name, c: clean(cols[1]).normalize("NFKC"), p_361: p361, p_56: p56, unit, c_v: clean(cols[5]).normalize("NFKC"), p_v_361: ext(clean(cols[6])), p_v_56: ext(clean(cols[7])), sort_code: sortCode, brand: sheetName, role, rawIndex: i, ...(aliases.length ? { aliases } : {}) });
       }
     }
     return items;
@@ -247,7 +249,10 @@ class SheetOverlay {
   static _choices = null; static _dirty = false;
 
   static key(brand, name) { return `${brand}:${Utils.normalizeText(name)}`; }
-  static val(f, v) { v = String(v || "").trim(); return f === "c" || f === "c_v" ? v.toLowerCase() : v.toUpperCase(); }
+  static LABELS = { p_361: "361色", p_56: "56色", c: "カラー", p_v_361: "特殊色の361色", p_v_56: "特殊色の56色", c_v: "特殊色のカラー" };
+  static val(f, v) { v = String(v || "").normalize("NFKC").trim(); return f === "c" || f === "c_v" ? v.toLowerCase().replace(/^#/, "") : v.toUpperCase(); }   // 全角半角・大文字小文字・カラーの先頭の # の有無は区別しない
+  /** 自分のスプシと配布版で違う項目（確認画面に出す用） */
+  static diffFields(it) { return SheetOverlay.FIELDS.filter(f => SheetOverlay.val(f, it.mine[f]) !== SheetOverlay.val(f, it.base[f])); }
   static sig(it) { return SheetOverlay.FIELDS.map(f => SheetOverlay.val(f, it[f])).join("|"); }   // 自分のスプシの、その行の値（変わったかを見る用）
   static storeKey() { return `${CONFIG.KEYS.OVERLAY}:${localStorage.getItem(CONFIG.KEYS.ID) || ""}`; }
   static choices() {

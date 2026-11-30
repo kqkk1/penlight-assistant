@@ -2,7 +2,7 @@
  * Penlight Assistant - ブックマークレット用（自動生成ファイル）
  * ※このファイルは GitHub Actions が自動で作ります。直接編集しないでください。
  * 元ファイル: config.js, utils.js, grouper.js, data.js, site.js, styles.js, ui.js, main.js
- * version: 4.7.0 / build: 2026-11-30T17:54:47.676Z
+ * version: 4.7.0 / build: 2026-11-30T18:45:27.476Z
  */
 (() => {
 "use strict";
@@ -449,7 +449,9 @@ class DataFetcher {
   static parseRows(rows, sheetName) {
     if (!rows || rows.length <= 1) return [];
     const items = [], seen = new Set();
-    const ext = r => r ? (r.match(/[A-Za-z]+[0-9]+(?:-[0-9]+)?/)?.[0].toUpperCase() || r.replace(/\s*△.*/, "").trim()) : "";
+    // ペンラコードは、全角（Ｇ２－１）や、いろいろな横棒（－ − ‐ など）で書かれていても、半角の「G2-1」として読む
+    const half = r => r.normalize("NFKC").replace(/[‐‑‒–—―−ー]/g, "-");
+    const ext = r => r ? (half(r).match(/[A-Za-z]+[0-9]+(?:-[0-9]+)?/)?.[0].toUpperCase() || r.replace(/\s*△.*/, "").trim()) : "";
     const clean = c => c ? c.replace(/^"|"$/g, "").trim() : "";
     for (let i = 1; i < rows.length; i++) {
       const cols = rows[i]; if (cols.length < 3) continue;
@@ -466,7 +468,7 @@ class DataFetcher {
           : (/ブランド|プロダクション|学園/.test(name) ? "brand" : /事務員|社長/.test(name) ? "staff" : "idol");
         const aliases = [...new Set([...DataFetcher.jointNames(name), ...clean(cols[9]).split(/[,、，\n]+/)].map(a => a.trim()))].filter(a => a && a !== name);
         seen.add(name);
-        items.push({ n: name, c: clean(cols[1]), p_361: p361, p_56: p56, unit, c_v: clean(cols[5]), p_v_361: ext(clean(cols[6])), p_v_56: ext(clean(cols[7])), sort_code: sortCode, brand: sheetName, role, rawIndex: i, ...(aliases.length ? { aliases } : {}) });
+        items.push({ n: name, c: clean(cols[1]).normalize("NFKC"), p_361: p361, p_56: p56, unit, c_v: clean(cols[5]).normalize("NFKC"), p_v_361: ext(clean(cols[6])), p_v_56: ext(clean(cols[7])), sort_code: sortCode, brand: sheetName, role, rawIndex: i, ...(aliases.length ? { aliases } : {}) });
       }
     }
     return items;
@@ -582,7 +584,10 @@ class SheetOverlay {
   static _choices = null; static _dirty = false;
 
   static key(brand, name) { return `${brand}:${Utils.normalizeText(name)}`; }
-  static val(f, v) { v = String(v || "").trim(); return f === "c" || f === "c_v" ? v.toLowerCase() : v.toUpperCase(); }
+  static LABELS = { p_361: "361色", p_56: "56色", c: "カラー", p_v_361: "特殊色の361色", p_v_56: "特殊色の56色", c_v: "特殊色のカラー" };
+  static val(f, v) { v = String(v || "").normalize("NFKC").trim(); return f === "c" || f === "c_v" ? v.toLowerCase().replace(/^#/, "") : v.toUpperCase(); }   // 全角半角・大文字小文字・カラーの先頭の # の有無は区別しない
+  /** 自分のスプシと配布版で違う項目（確認画面に出す用） */
+  static diffFields(it) { return SheetOverlay.FIELDS.filter(f => SheetOverlay.val(f, it.mine[f]) !== SheetOverlay.val(f, it.base[f])); }
   static sig(it) { return SheetOverlay.FIELDS.map(f => SheetOverlay.val(f, it[f])).join("|"); }   // 自分のスプシの、その行の値（変わったかを見る用）
   static storeKey() { return `${CONFIG.KEYS.OVERLAY}:${localStorage.getItem(CONFIG.KEYS.ID) || ""}`; }
   static choices() {
@@ -1754,18 +1759,21 @@ class UIManager {
   async openOverlayReview() {
     const s = this.store, items = [...SheetOverlay.pending.values()];
     if (!items.length) { this.renderOverlayNote(); return; }
-    const esc = Utils.escapeHtml, pen = it => s.getActivePen(it) || "--";
-    const variantOnly = it => ["c", "p_361", "p_56"].every(f => SheetOverlay.val(f, it.mine[f]) === SheetOverlay.val(f, it.base[f]));
+    const esc = Utils.escapeHtml, L = SheetOverlay.LABELS;
+    // ボタンには、違う項目のうち一番大事なもの（今のペンライトのコード → もう一方のコード → カラー → 特殊色）の値を出す
+    const order = s.penMode === "56" ? ["p_56", "p_361", "c", "p_v_56", "p_v_361", "c_v"] : ["p_361", "p_56", "c", "p_v_361", "p_v_56", "c_v"];
+    const mainOf = it => order.find(f => SheetOverlay.diffFields(it).includes(f)) || order[0];
     const opt = (it, side, label) => {
-      const v = it[side], vo = variantOnly(it), col = Utils.safeColor(vo ? (v.c_v || v.c) : v.c), code = vo ? (s.penMode === "56" ? v.p_v_56 : v.p_v_361) || "--" : pen(v);
-      return `<button type="button" data-pick="${side}" aria-pressed="${side === "mine"}" class="${side === "mine" ? "active" : ""}"><span class="ps-swatch" style="background:${col};"></span>${label}<span class="ps-rv-code">${esc(code)}</span></button>`;
+      const v = it[side], f = mainOf(it), variant = /_v/.test(f);
+      const col = Utils.safeColor(variant ? (v.c_v || v.c) : v.c), shown = !v[f] ? "--" : /^c/.test(f) ? "#" + String(v[f]).replace(/^#/, "").toUpperCase() : v[f];
+      return `<button type="button" data-pick="${side}" aria-pressed="${side === "mine"}" class="${side === "mine" ? "active" : ""}"><span class="ps-swatch" style="background:${col};"></span>${label}<span class="ps-rv-code">${esc(shown)}</span></button>`;
     };
     const body = document.createElement("div");
     body.className = "ps-rv";
     body.innerHTML = `<p class="ps-rv-lead">自分で変えた色は「自分」、配布版で直った色を使いたいものは「配布版」を選んでください。決めた内容は覚えておくので、次からは聞きません。</p>
       <div class="ps-rv-all"><button type="button" class="ps-linkbtn" data-all="mine">すべて自分の色</button><button type="button" class="ps-linkbtn" data-all="base">すべて配布版</button></div>
       <div class="ps-rv-list">${items.map(it => `<div class="ps-rv-row" data-key="${esc(it.key)}">
-        <div class="ps-rv-name">${esc(it.name)}<span class="ps-rv-brand">${esc(it.brand)}${variantOnly(it) ? "・特殊色" : ""}</span></div>
+        <div class="ps-rv-name">${esc(it.name)}<span class="ps-rv-brand">${esc(it.brand)}・違い: ${SheetOverlay.diffFields(it).map(f => L[f]).join("、")}</span></div>
         <div class="ps-seg ps-rv-seg" role="group" aria-label="${esc(it.name)}の色">${opt(it, "mine", "自分")}${opt(it, "base", "配布版")}</div>
       </div>`).join("")}</div>`;
     const pick = (row, side) => row.querySelectorAll("[data-pick]").forEach(b => { const on = b.dataset.pick === side; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on); });

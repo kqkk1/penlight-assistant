@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # 定期実行を止めないための「有効化し直し」に使う（下の Keep schedule alive）
 
 # ブックマークレットの自動生成と同時にpushしないようにする
 concurrency:
@@ -31,7 +32,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Build colors.json
         run: node penlight-assistant/tools/build-colors.js penlight-assistant/extension penlight-assistant/data/colors.json
@@ -55,3 +56,11 @@ jobs:
         if: steps.commit.outputs.pushed == 'true'
         # jsDelivr はブランチ指定のファイルをしばらくキャッシュするので、更新をすぐ反映させる
         run: curl -fsS "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/penlight-assistant/data/colors.json" || true
+
+      # しばらくリポジトリに変更がないと、GitHub は60日で定期実行を自動で止めてしまう（スプシを長く直さないと、colors.json が更新されなくなる）。
+      # 定期実行のたびに、このワークフローを「有効」にし直して、止まらないようにする（コミットは増えない）
+      - name: Keep schedule alive
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/build-colors.yml/enable" || echo "有効化し直しに失敗しました（次の実行でもう一度試します）"

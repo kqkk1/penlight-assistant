@@ -2,7 +2,7 @@
  * Penlight Assistant - ブックマークレット用（自動生成ファイル）
  * ※このファイルは GitHub Actions が自動で作ります。直接編集しないでください。
  * 元ファイル: config.js, utils.js, grouper.js, data.js, site.js, styles.js, ui.js, main.js
- * version: 4.6.4 / build: 2026-11-28T02:23:52.995Z
+ * version: 4.7.0 / build: 2026-11-30T17:54:47.676Z
  */
 (() => {
 "use strict";
@@ -13,7 +13,7 @@
  * バージョン、スプシID、しきい値、56色名など。数値の調整はこのファイルだけで完結します。
  */
 
-const CURRENT_VERSION = "4.6.4";
+const CURRENT_VERSION = "4.7.0";
 
 const CONFIG = {
   GITHUB_REPO: "kqkk1/penlight-assistant",
@@ -21,15 +21,23 @@ const CONFIG = {
   // 標準のスプシの内容を GitHub Actions が書き出したファイル（tools/build-colors.js）。カスタムスプシIDのときは使わず、スプシを直接読む
   COLORS_URL: "https://cdn.jsdelivr.net/gh/kqkk1/penlight-assistant@main/penlight-assistant/data/colors.json",
   SHEETS: ["765AS", "ミリオン", "学マス", "デレマス", "シャニマス", "SideM", "876", "その他"],
-  KEYS: { FAV: "ps_fav_idols_v2", ID: "ps_custom_sheet_id", PEN: "ps_pen_mode", DUP: "ps_merge_dup", SORT: "ps_sort_mode", MERGE: "ps_merge_mode", STRENGTH: "ps_family_strength", BUNDLE: "ps_cache_colors", QUEUE: "ps_saved_queue", THEME: "ps_theme" },
+  KEYS: { FAV: "ps_fav_idols_v2", ID: "ps_custom_sheet_id", PEN: "ps_pen_mode", DUP: "ps_merge_dup", SORT: "ps_sort_mode", MERGE: "ps_merge_mode", STRENGTH: "ps_family_strength", BUNDLE: "ps_cache_colors", QUEUE: "ps_saved_queue", THEME: "ps_theme", OVERLAY: "ps_sheet_overlay" },
   CACHE_EXPIRY: 24 * 60 * 60 * 1000,
   QUEUE_EXPIRY: 12 * 60 * 60 * 1000, // 追加予定を、ページを開き直しても戻せる時間
   MAX_COLORS: 50,
   TITLE_MAX: 12, // 公式サイトのタイトル欄の文字数上限
-  // 同系色まとめのしきい値（OKLab距離）。グループ内の全員がこの距離以内のときだけまとめる
+  // 同系色まとめのしきい値（ColorUtil.penDist の距離）。グループ内の全員がこの距離以内のときだけまとめる
   FAMILY_THRESHOLDS: {
-    "361": { weak: 0.04, medium: 0.09, strong: 0.12 },
-    "56":  { weak: 0.06, medium: 0.10, strong: 0.15 }
+    "361": { weak: 0.03, medium: 0.065, strong: 0.10 },
+    "56":  { weak: 0.05, medium: 0.08,  strong: 0.12 }
+  },
+  // 同系色まとめの色の測り方（ColorUtil.penDist）
+  PEN_DISTANCE: {
+    LIGHTNESS_WEIGHT: 0.5, // 明るさの違いの重み（ペンライトでは色味の違いより目立たないので軽くする）
+    SAME_BLOCK: 0.6,       // 同じブロック（V2-1 と V2-3 など）同士の距離に掛ける値
+    HUE_SPLITS: [117],     // またがない色相の境目（度）。117 = 黄と黄緑の境目
+    SPLIT_TOLERANCE: 4,    // 境目をはさんでいても、色相の差がこれ以下ならまたいでよい（ほぼ同じ色が分かれないように）
+    CHROMA_MIN: 0.04       // これより鮮やかさが低い色（白・灰色に近い色）は、境目の判定をしない
   },
   // まとめの選択肢（設定画面に左から並ぶ）。保存の形式は以前と同じ（mergeMode と familyStrength）
   MERGE_OPTIONS: [
@@ -109,6 +117,24 @@ const ColorUtil = {
   },
   hexToOklab(str) { const rgb = ColorUtil.parseHex(str); return rgb ? ColorUtil.toOklab(rgb) : null; },
   dist: (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]),
+  // OKLab → 明るさ L・鮮やかさ C・色相 h（度）
+  toLch: lab => lab ? { L: lab[0], C: Math.hypot(lab[1], lab[2]), h: (Math.atan2(lab[2], lab[1]) * 180 / Math.PI + 360) % 360 } : null,
+  /**
+   * ペンライトで光らせたときの色の違い（同系色まとめ用）。a, b は toLch の値
+   *  - ペンライトは淡い色を白を混ぜて出すので、明るさの違いは軽く、色味の違いはそのまま数える
+   *  - 同じブロック（V2-1 と V2-3 など）は、スプシで同じ系統の色として選ばれているので近めに数える
+   *  - 黄と黄緑のように、少しの色相の差で色の名前が変わる境目はまたがない（Infinity）
+   */
+  penDist(a, b, sameBlock) {
+    if (!a || !b) return Infinity;
+    let dh = Math.abs(a.h - b.h); if (dh > 180) dh = 360 - dh;
+    const P = CONFIG.PEN_DISTANCE;
+    if (a.C >= P.CHROMA_MIN && b.C >= P.CHROMA_MIN && dh > P.SPLIT_TOLERANCE &&
+        P.HUE_SPLITS.some(s => (a.h < s) !== (b.h < s) && Math.abs(a.h - s) < 60 && Math.abs(b.h - s) < 60)) return Infinity;
+    const dH = 2 * Math.sqrt(a.C * b.C) * Math.sin(dh * Math.PI / 360);
+    const d = Math.hypot(P.LIGHTNESS_WEIGHT * (a.L - b.L), a.C - b.C, dH);
+    return sameBlock ? d * P.SAME_BLOCK : d;
+  },
   // "P2-3" → { prefix: "P", block: "P2" }
   parseCode(code) {
     const c = String(code || "").trim().toUpperCase();
@@ -190,7 +216,8 @@ class ColorGrouper {
     const is361 = store.penMode !== "56";
     const entries = targets.map((it, idx) => {
       const sp = store.getActiveSpec(it);
-      return { it, idx, pen: sp.pen, lab: sp.pen !== "--" ? ColorUtil.hexToOklab(sp.hex) : null, code: ColorUtil.parseCode(sp.pen) };
+      const lab = sp.pen !== "--" ? ColorUtil.hexToOklab(sp.hex) : null;
+      return { it, idx, pen: sp.pen, lab, lch: ColorUtil.toLch(lab), code: ColorUtil.parseCode(sp.pen) };
     });
 
     // 1) 初期グループ: 同じペンラコード同士
@@ -249,14 +276,16 @@ class ColorGrouper {
     return out;
   }
 
+  static dist(x, y) { return ColorUtil.penDist(x.lch, y.lch, x.code.block === y.code.block); }
+
   // 完全連結: 2グループ間で最も離れたメンバー同士の距離（色が読めない場合はまとめない）
   static linkage(a, b) {
     let max = -1;
     for (const x of a) {
-      if (!x.lab) continue;
+      if (!x.lch) continue;
       for (const y of b) {
-        if (!y.lab) continue;
-        const d = ColorUtil.dist(x.lab, y.lab);
+        if (!y.lch) continue;
+        const d = ColorGrouper.dist(x, y);
         if (d > max) max = d;
       }
     }
@@ -268,13 +297,14 @@ class ColorGrouper {
     const base = { members: members.map(m => m.it), pens: members.map(m => m.pen).filter(p => p !== "--"), firstIdx: first.idx };
     if (members.length === 1) return { ...base, n: first.it.n, pen: first.pen, label: "" };
 
-    // 代表ボタン: OKLab重心に最も近いメンバーのコード
-    let rep = first;
-    const withLab = members.filter(m => m.lab);
-    if (withLab.length) {
-      const c = [0, 1, 2].map(k => withLab.reduce((s, m) => s + m.lab[k], 0) / withLab.length);
-      rep = withLab.reduce((best, m) => ColorUtil.dist(m.lab, c) < ColorUtil.dist(best.lab, c) ? m : best);
-    }
+    // 代表ボタン（登録する色）: メンバーに一番多いコード。同数のときは、ほかのメンバーとの色の違いの合計が一番小さいコード
+    //   （黄色の人が多いグループが、1人だけの別の色で登録されないように）
+    const byPen = new Map();
+    members.forEach(m => { if (m.pen !== "--") byPen.set(m.pen, (byPen.get(m.pen) || 0) + 1); });
+    const top = Math.max(0, ...byPen.values());
+    const spread = m => members.reduce((s, o) => s + (m.lch && o.lch && o !== m ? ColorGrouper.dist(m, o) : 0), 0);
+    const cands = members.filter(m => m.pen !== "--" && byPen.get(m.pen) === top);
+    const rep = cands.length ? cands.reduce((best, m) => spread(m) < spread(best) ? m : best) : first;
     // ラベル（プレビューのツールチップ用）: グループ内で最も多い56色ブロック名
     const counts = new Map();
     members.forEach(m => counts.set(m.code.block, (counts.get(m.code.block) || 0) + 1));
@@ -454,15 +484,23 @@ class DataFetcher {
     return parts.length >= 2 && parts.every(p => [...p].length >= 3 && head(p) === head(parts[0])) ? parts : [];
   }
 
-  // 標準のスプシを使っているときは colors.json（1回の取得で全ブランド）、カスタムスプシIDのときは、これまで通りスプシをシートごとに読む
+  /**
+   * カラーデータの取得
+   *   ・標準: colors.json（配布版のスプシから作ったもの。1回の取得で全ブランド）
+   *   ・自分のスプシIDを設定しているとき: 配布版の色に、自分のスプシの色を重ねる（SheetOverlay）。
+   *     配布版でアイドルが増えたり色が直ったりしても、自分で変えていない部分には反映される
+   *   ・colors.json が読めないときは、スプシを直接読む（従来の方法）
+   */
   static async fetch(sheetName, force = false) {
     DataFetcher.lastError = false;
-    if (!localStorage.getItem(CONFIG.KEYS.ID)) {
-      const bundle = await DataFetcher.loadBundle(force);
-      if (bundle) { DataFetcher.applySheetList(bundle.sheets); DataFetcher.dataUpdatedAt = bundle.updatedAt || null; return bundle.items[sheetName] || []; }
-      // colors.json が読めないときは、スプシを直接読む（従来の方法）
-    }
-    return DataFetcher.fetchSheet(sheetName, force);
+    const own = localStorage.getItem(CONFIG.KEYS.ID);
+    const bundle = await DataFetcher.loadBundle(force);
+    if (bundle) { DataFetcher.applySheetList(bundle.sheets); DataFetcher.dataUpdatedAt = bundle.updatedAt || null; }
+    if (!own) return bundle ? (bundle.items[sheetName] || []) : DataFetcher.fetchSheet(sheetName, force);
+    const mine = await DataFetcher.fetchSheet(sheetName, force);
+    if (!bundle) return mine;
+    if (DataFetcher.lastError && !mine.length) DataFetcher.lastError = false;   // 自分のスプシが読めなくても、配布版の色で動かす
+    return SheetOverlay.merge(bundle.items[sheetName] || [], mine, sheetName);
   }
 
   // colors.json の取得（同時に呼ばれても1回だけ取りに行く）。取れなければ、期限切れでも前回のものを使う。どちらもなければ null
@@ -525,6 +563,73 @@ class DataFetcher {
       DataFetcher.lastError = true;
       return [];
     }
+  }
+}
+
+/**
+ * 配布版の色に、自分のスプシの色を重ねる
+ *   ・自分のスプシに書いた色（空のセルは配布版の色）を、配布版の同じ名前のアイドルに上書きする
+ *   ・配布版にいないアイドル（自分で足した行）は、そのまま追加する
+ *   ・配布版と色が違う行が「自分で変えた色」か「配布版のほうが後で直った色」かは、データだけでは分からない。
+ *     そこで、行ごとに「自分のスプシの値」と「どちらを使うか」を覚えておく（localStorage。スプシIDごと）
+ *       - 配布版と同じだった行 → 配布版に合わせる、と覚える。のちに配布版が直れば、その色になる
+ *       - 覚えたあとで自分のスプシの値が変わった行 → 自分で変えた色なので、自分の色を使う
+ *       - はじめて見る、配布版と違う行 → 確認待ち（pending）。決めるまでは、これまで通り自分の色を使う
+ */
+class SheetOverlay {
+  static FIELDS = ["c", "p_361", "p_56", "c_v", "p_v_361", "p_v_56"];
+  static pending = new Map();   // key → { key, brand, name, mine, base }（確認待ち。読み込んだブランドの分だけ）
+  static _choices = null; static _dirty = false;
+
+  static key(brand, name) { return `${brand}:${Utils.normalizeText(name)}`; }
+  static val(f, v) { v = String(v || "").trim(); return f === "c" || f === "c_v" ? v.toLowerCase() : v.toUpperCase(); }
+  static sig(it) { return SheetOverlay.FIELDS.map(f => SheetOverlay.val(f, it[f])).join("|"); }   // 自分のスプシの、その行の値（変わったかを見る用）
+  static storeKey() { return `${CONFIG.KEYS.OVERLAY}:${localStorage.getItem(CONFIG.KEYS.ID) || ""}`; }
+  static choices() {
+    if (!SheetOverlay._choices) { try { SheetOverlay._choices = JSON.parse(localStorage.getItem(SheetOverlay.storeKey())) || {}; } catch (e) { SheetOverlay._choices = {}; } }
+    return SheetOverlay._choices;
+  }
+  static save() {
+    if (!SheetOverlay._dirty) return;
+    try { localStorage.setItem(SheetOverlay.storeKey(), JSON.stringify(SheetOverlay.choices())); SheetOverlay._dirty = false; } catch (e) {}
+  }
+  static remember(key, u, keepMine) {
+    const ch = SheetOverlay.choices(), cur = ch[key];
+    if (cur && cur.u === u && !!cur.k === !!keepMine) return;
+    ch[key] = { u, k: keepMine ? 1 : 0 }; SheetOverlay._dirty = true;
+  }
+  /** 設定を変えたとき（スプシIDの変更など）に、覚えている内容を読み直す */
+  static reset() { SheetOverlay._choices = null; SheetOverlay._dirty = false; SheetOverlay.pending.clear(); }
+
+  static merge(base, mine, brand) {
+    const F = SheetOverlay.FIELDS, ch = SheetOverlay.choices();
+    const byName = new Map(mine.map(it => [Utils.normalizeText(it.n), it]));
+    const withMine = (b, m) => { const o = { ...b, custom: true }; F.forEach(f => { if (String(m[f] || "").trim()) o[f] = m[f]; }); return o; };
+    SheetOverlay.pending.forEach((v, k) => { if (v.brand === brand) SheetOverlay.pending.delete(k); });   // このブランドの確認待ちは、今の内容で数え直す
+    const out = base.map(b => {
+      const nk = Utils.normalizeText(b.n), m = byName.get(nk);
+      if (!m) return b;
+      byName.delete(nk);
+      const key = SheetOverlay.key(brand, b.n), u = SheetOverlay.sig(m);
+      SheetOverlay.pending.delete(key);
+      // 空のセルは配布版の色を使う。値が書いてあって、配布版と違うところだけを「違い」とみなす
+      const diff = F.some(f => String(m[f] || "").trim() && SheetOverlay.val(f, m[f]) !== SheetOverlay.val(f, b[f]));
+      if (!diff) { SheetOverlay.remember(key, u, false); return b; }
+      const c = ch[key];
+      if (c && c.u === u) return c.k ? withMine(b, m) : b;
+      if (c) { SheetOverlay.remember(key, u, true); return withMine(b, m); }   // 覚えたあとで自分のスプシを直した → 自分の色
+      SheetOverlay.pending.set(key, { key, brand, name: b.n, mine: withMine(b, m), base: b, u });
+      return withMine(b, m);
+    });
+    // 配布版にいない行（自分で足したアイドルなど）は、そのまま使う
+    byName.forEach(m => out.push({ ...m, custom: true }));
+    SheetOverlay.save();
+    return out;
+  }
+  /** 確認画面で決めた内容を覚える。decisions: [{ key, u, keepMine }] */
+  static decide(decisions) {
+    decisions.forEach(d => { SheetOverlay.remember(d.key, d.u, d.keepMine); SheetOverlay.pending.delete(d.key); });
+    SheetOverlay.save();
   }
 }
 
@@ -840,6 +945,20 @@ const PS_STYLES = `
   .ps-modal-input { width:100%; min-height:96px; padding:10px; margin-bottom:6px; border:1px solid var(--ps-line); border-radius:10px; background:var(--ps-bg); color:var(--ps-text); font-size:13px; line-height:1.6; outline:none; resize:vertical; }
   .ps-modal-input:focus { border-color:var(--ps-accent); }
   .ps-modal-kbd { font-size:11px; color:var(--ps-muted); margin-bottom:14px; }
+  #ps-modal.wide { width:520px; }
+  .ps-rv { white-space:normal; }
+  .ps-rv-lead { margin:0 0 8px; }
+  .ps-rv-all { display:flex; gap:14px; margin-bottom:6px; }
+  .ps-rv-list { display:flex; flex-direction:column; }
+  .ps-rv-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-top:1px solid var(--ps-line); }
+  .ps-rv-name { flex:1; min-width:0; color:var(--ps-text); font-weight:600; white-space:normal; overflow-wrap:anywhere; }
+  .ps-rv-brand { display:block; font-size:11px; font-weight:500; color:var(--ps-muted); }
+  .ps-rv-seg { flex-shrink:0; }
+  .ps-rv-seg > button { gap:6px; min-height:34px; }
+  .ps-rv-code { font-variant-numeric:tabular-nums; font-weight:500; opacity:.85; }
+  .ps-ovl { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:8px 0 0; padding:8px 10px; border-radius:10px; background:var(--ps-warn-soft); color:var(--ps-warn); font-size:12px; font-weight:600; line-height:1.5; }
+  .ps-ovl .ps-btn { min-height:28px; padding:0 10px; font-size:12px; margin-left:auto; }
+  @media (max-width: 480px) { .ps-rv-row { flex-direction:column; align-items:stretch; gap:6px; } .ps-rv-seg > button { min-height:40px; } }
   .ps-modal-actions { display:flex; justify-content:flex-end; gap:8px; }
   .ps-modal-actions .ps-btn { min-height:38px; padding:0 18px; font-size:13px; }
 
@@ -1031,7 +1150,8 @@ class UIManager {
       const opener = document.activeElement;
 
       titleEl.textContent = opts.title || "お知らせ";
-      msgEl.textContent = opts.message || "";
+      if (opts.body) msgEl.replaceChildren(opts.body); else msgEl.textContent = opts.message || "";
+      modal.classList.toggle("wide", !!opts.wide);
       
       if (opts.isPrompt) {
         inputEl.style.display = "block";
@@ -1152,8 +1272,9 @@ class UIManager {
             <div class="ps-sec">
               <div class="ps-sec-title">カラーデータ</div>
               <span id="ps-data-info" class="ps-note"></span>
-              <label class="ps-note" for="ps-sheet-id">自分のスプレッドシートを使う（ID）</label>
+              <label class="ps-note" for="ps-sheet-id">自分のスプレッドシートの色を重ねる（ID）</label>
               <div style="display:flex;gap:6px;"><input type="text" id="ps-sheet-id" class="ps-input" style="flex:1;min-width:0;" placeholder="空欄で標準のデータ" value="${Utils.escapeHtml(customId)}"><button type="button" id="ps-sheet-save" class="ps-btn ps-btn-primary">適用</button></div>
+              <div class="ps-note">配布版の色に、自分のスプレッドシートで変えた色を重ねます。色を変えたアイドルの行だけでも使えて、空のセルは配布版の色になります。配布版でアイドルが増えたり色が直ったりしたときも、自分で変えていない部分には反映されます。</div>
             </div>
           </div>
           <div id="ps-main">
@@ -1175,6 +1296,7 @@ class UIManager {
                 <button type="button" id="ps-qdone" class="ps-btn ps-btn-sm">${psIcon("chevron")}一覧に戻る</button>
               </div>
             </div>
+            <div id="ps-ovl" class="ps-ovl" style="display:none;" role="status"></div>
             <div class="ps-tools">
               <select id="ps-b" class="ps-input" aria-label="ブランド">${this.brandOptionsHTML()}</select>
               <div class="ps-search">${psIcon("search")}<input type="search" id="ps-search" class="ps-input" placeholder="名前で検索" title="全ブランドから名前で検索" aria-label="全ブランドから名前で検索"></div>
@@ -1221,7 +1343,7 @@ class UIManager {
       optBtn: get("ps-toggle-opt"), optPanel: get("ps-opt-panel"), optClose: get("ps-opt-close"), mergeHint: get("ps-merge-hint"), meter: get("ps-meter"),
       themeBtns: document.querySelectorAll("#ps-m [data-theme]"),
       sid: get("ps-sheet-id"), save: get("ps-sheet-save"), qTog: get("ps-queue-toggle"), qDots: get("ps-qdots"), qFoot: get("ps-qfoot"), chips: get("ps-unit-chips"),
-      sa: get("ps-sa"), ca: get("ps-ca"), dataInfo: get("ps-data-info")
+      sa: get("ps-sa"), ca: get("ps-ca"), dataInfo: get("ps-data-info"), ovl: get("ps-ovl")
     };
   }
 
@@ -1267,8 +1389,8 @@ class UIManager {
       const val = e.sid.value.trim();
       val ? localStorage.setItem(CONFIG.KEYS.ID, val) : localStorage.removeItem(CONFIG.KEYS.ID);
       this.showToast(val ? "カスタムIDを適用しました。\nデータを再取得します。" : "デフォルトに戻しました。\nデータを再取得します。");
-      DataFetcher.clearCache();
-      s.cache = {}; this.app.loadData(true);
+      DataFetcher.clearCache(); SheetOverlay.reset();
+      s.cache = {}; this.app.loadData(true).then(() => this.app.checkOverlay());
     };
     
     e.search.oninput = ev => this.setSearch(ev.target.value);
@@ -1281,7 +1403,8 @@ class UIManager {
       this.app.loadData(false);
     };
     
-    e.reload.onclick = () => { DataFetcher.clearCache(); s.cache = {}; this.app.loadData(true); };
+    e.reload.onclick = () => { DataFetcher.clearCache(); s.cache = {}; this.app.loadData(true).then(() => this.app.checkOverlay()); };
+    e.ovl.onclick = ev => { if (ev.target.closest("[data-ovl-review]")) this.openOverlayReview(); };
     e.sa.onclick = () => { s.getVisibleList().forEach(it => { const key = `${it.brand}:${it.n}`; if (!s.selected.has(key)) s.selected.set(key, { ...it, selectOrder: ++s.counter }); }); this.renderQueue(); this.renderList(); };
     e.ca.onclick = () => { (s.searchQuery ? s.getVisibleList() : (s.cache[s.currentBrand] || [])).forEach(it => s.selected.delete(`${it.brand}:${it.n}`)); this.renderQueue(); this.renderList(); };
     e.clear.onclick = async () => {
@@ -1607,9 +1730,60 @@ class UIManager {
   // 「その他」に、いま使っているカラーデータの種類と更新日時を出す（問い合わせ・確認用）
   updateDataInfo() {
     const el = this.els.dataInfo; if (!el) return;
-    if (localStorage.getItem(CONFIG.KEYS.ID)) { el.textContent = "カラーデータ: カスタムのスプレッドシートから読込中"; return; }
     const d = DataFetcher.dataUpdatedAt ? new Date(DataFetcher.dataUpdatedAt) : null;
-    el.textContent = d && !isNaN(d) ? `カラーデータ: ${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")} 更新` : "カラーデータ: スプレッドシートから直接読込中";
+    const when = d && !isNaN(d) ? `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")} 更新` : "";
+    if (localStorage.getItem(CONFIG.KEYS.ID)) {
+      el.textContent = when ? `カラーデータ: 配布版（${when}）に、自分のスプレッドシートの色を重ねています` : "カラーデータ: 自分のスプレッドシートから読込中";
+      return;
+    }
+    el.textContent = when ? `カラーデータ: ${when}` : "カラーデータ: スプレッドシートから直接読込中";
+  }
+
+  // 自分のスプシと配布版で色が違うアイドルがいるときの案内（一覧の上）
+  renderOverlayNote() {
+    const el = this.els.ovl; if (!el) return;
+    const n = localStorage.getItem(CONFIG.KEYS.ID) ? SheetOverlay.pending.size : 0;
+    el.style.display = n ? "flex" : "none";
+    el.innerHTML = n ? `<span>自分のスプレッドシートで、配布版と色が違うアイドルが${n}名います</span><button type="button" class="ps-btn ps-btn-sm" data-ovl-review>確認する</button>` : "";
+  }
+
+  /**
+   * 配布版と色が違うアイドルの確認画面。1名ずつ「自分の色」か「配布版の色」かを選ぶ
+   * 決めた内容は覚えておくので、同じ行について次からは聞かない（自分のスプシを直したときや、配布版にない違いが出たときだけ、また聞く）
+   */
+  async openOverlayReview() {
+    const s = this.store, items = [...SheetOverlay.pending.values()];
+    if (!items.length) { this.renderOverlayNote(); return; }
+    const esc = Utils.escapeHtml, pen = it => s.getActivePen(it) || "--";
+    const variantOnly = it => ["c", "p_361", "p_56"].every(f => SheetOverlay.val(f, it.mine[f]) === SheetOverlay.val(f, it.base[f]));
+    const opt = (it, side, label) => {
+      const v = it[side], vo = variantOnly(it), col = Utils.safeColor(vo ? (v.c_v || v.c) : v.c), code = vo ? (s.penMode === "56" ? v.p_v_56 : v.p_v_361) || "--" : pen(v);
+      return `<button type="button" data-pick="${side}" aria-pressed="${side === "mine"}" class="${side === "mine" ? "active" : ""}"><span class="ps-swatch" style="background:${col};"></span>${label}<span class="ps-rv-code">${esc(code)}</span></button>`;
+    };
+    const body = document.createElement("div");
+    body.className = "ps-rv";
+    body.innerHTML = `<p class="ps-rv-lead">自分で変えた色は「自分」、配布版で直った色を使いたいものは「配布版」を選んでください。決めた内容は覚えておくので、次からは聞きません。</p>
+      <div class="ps-rv-all"><button type="button" class="ps-linkbtn" data-all="mine">すべて自分の色</button><button type="button" class="ps-linkbtn" data-all="base">すべて配布版</button></div>
+      <div class="ps-rv-list">${items.map(it => `<div class="ps-rv-row" data-key="${esc(it.key)}">
+        <div class="ps-rv-name">${esc(it.name)}<span class="ps-rv-brand">${esc(it.brand)}${variantOnly(it) ? "・特殊色" : ""}</span></div>
+        <div class="ps-seg ps-rv-seg" role="group" aria-label="${esc(it.name)}の色">${opt(it, "mine", "自分")}${opt(it, "base", "配布版")}</div>
+      </div>`).join("")}</div>`;
+    const pick = (row, side) => row.querySelectorAll("[data-pick]").forEach(b => { const on = b.dataset.pick === side; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on); });
+    body.onclick = ev => {
+      const b = ev.target.closest("[data-pick]"); if (b) { pick(b.closest(".ps-rv-row"), b.dataset.pick); return; }
+      const all = ev.target.closest("[data-all]")?.dataset.all; if (all) body.querySelectorAll(".ps-rv-row").forEach(r => pick(r, all));
+    };
+    const ok = await this.openModal({ title: `配布版と色が違うアイドル（${items.length}名）`, body, wide: true, okText: "この内容で決める", cancelText: "あとで" });
+    if (!ok) return;
+    const byKey = new Map(items.map(it => [it.key, it]));
+    const decisions = [...body.querySelectorAll(".ps-rv-row")].map(r => {
+      const it = byKey.get(r.dataset.key), side = r.querySelector("[data-pick].active")?.dataset.pick || "mine";
+      return { key: it.key, u: it.u, keepMine: side === "mine" };
+    });
+    SheetOverlay.decide(decisions);
+    const toBase = decisions.filter(d => !d.keepMine).length;
+    await this.app.reapplyColors();
+    this.showToast(toBase ? `${toBase}名を配布版の色にしました。` : "自分の色のまま使います。");
   }
 
   renderUnitChips() {
@@ -1664,7 +1838,23 @@ class App {
       const fromUrl = await this.checkUrlAutoExtract();
       if (!fromUrl) await this.restoreSelection();
       this.ui.queueReady = true; this.ui.renderQueue();
+      this.checkOverlay();
     }
+  }
+  // 自分のスプシを使っているとき、全ブランドを読み込んで、配布版と色が違うアイドルがいれば一覧の上で知らせる
+  async checkOverlay() {
+    if (!localStorage.getItem(CONFIG.KEYS.ID)) { this.ui.renderOverlayNote(); return; }
+    await this.ensureAllLoaded();
+    this.ui.renderOverlayNote();
+  }
+  // 確認画面で決めたあと、色を重ね直して、一覧と追加予定に反映する（スプシは読み直さない）
+  async reapplyColors() {
+    this.store.cache = {};
+    await this.loadData(false);
+    await this.ensureAllLoaded();
+    const s = this.store;
+    s.selected.forEach((v, key) => { const it = s.findItem(key); if (it) s.selected.set(key, { ...it, selectOrder: v.selectOrder }); });
+    this.ui.renderQueue(); this.ui.renderList(); this.ui.renderOverlayNote();
   }
   async loadData(force = false) {
     if (!this.store.cache[this.store.currentBrand] || force) {

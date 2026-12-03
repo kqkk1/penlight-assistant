@@ -5,7 +5,7 @@
  */
 "use strict";
 
-const CURRENT_VERSION = "4.7.0";
+const CURRENT_VERSION = "4.7.1";
 
 const CONFIG = {
   GITHUB_REPO: "kqkk1/penlight-assistant",
@@ -17,6 +17,9 @@ const CONFIG = {
   CACHE_EXPIRY: 24 * 60 * 60 * 1000,
   QUEUE_EXPIRY: 12 * 60 * 60 * 1000, // 追加予定を、ページを開き直しても戻せる時間
   MAX_COLORS: 50,
+  // ポータルの公演データ（ペンライト設定のリンクの live / day から、出演者全員の名前を読む）。上から順に試す
+  //   （jsDelivr は数時間前の内容のことがあるが、ほかが読めないときの予備）
+  EVENTS_URLS: ["https://kqkk1.github.io/live-checker/events.json", "https://raw.githubusercontent.com/kqkk1/live-checker/main/events.json", "https://cdn.jsdelivr.net/gh/kqkk1/live-checker@main/events.json"],
   TITLE_MAX: 12, // 公式サイトのタイトル欄の文字数上限
   // 同系色まとめのしきい値（ColorUtil.penDist の距離）。グループ内の全員がこの距離以内のときだけまとめる
   FAMILY_THRESHOLDS: {
@@ -35,6 +38,7 @@ const CONFIG = {
   MERGE_OPTIONS: [
     { id: "none",   mode: "none",   label: "なし",       hint: "まとめずに1人1色で登録します" },
     { id: "exact",  mode: "exact",  label: "完全一致",   hint: "同じペンラコードの人を、連名で1色にまとめます" },
+    { id: "fit",    mode: "fit",    label: "自動",       hint: "上限の色数を超えるときだけ、近い色から順に、収まるまでまとめます（同系色・強の範囲まで）。超えないときは完全一致と同じです" },
     { id: "weak",   mode: "family", strength: "weak",   label: "同系色・弱" },
     { id: "medium", mode: "family", strength: "medium", label: "同系色・中" },
     { id: "strong", mode: "family", strength: "strong", label: "同系色・強" }

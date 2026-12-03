@@ -625,7 +625,7 @@ class UIManager {
       this.renderMergeCounts(counts);
       if (colorCount > max) {
         const sug = this.suggestMerge(counts);
-        e.limit.style.display = "block";
+        e.limit.style.display = "flex";   // 文字とボタンの間隔は styles.js の .ps-limit（flex）で決める
         e.limit.innerHTML = sug
           ? `${psIcon("alert")}<span>${max}色を超えています。</span><button type="button" class="ps-btn ps-btn-primary" data-apply="${sug.opt.id}">「${sug.opt.label}」でまとめる（${sug.count}色）</button>`
           : `${psIcon("alert")}<span>${max}色を超えています。まとめても収まらないので、選択を減らしてください。</span>`;

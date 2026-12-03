@@ -19,7 +19,7 @@ class Store {
       localStorage.setItem(CONFIG.KEYS.MERGE, mm);
       localStorage.removeItem(CONFIG.KEYS.DUP);
     }
-    this.mergeMode = ["none", "exact", "family"].includes(mm) ? mm : "none";
+    this.mergeMode = ["none", "exact", "fit", "family"].includes(mm) ? mm : "none";
     const fs = localStorage.getItem(CONFIG.KEYS.STRENGTH);
     this.familyStrength = ["weak", "medium", "strong"].includes(fs) ? fs : "weak";
     this.searchQuery = ""; this.selectedUnit = "";

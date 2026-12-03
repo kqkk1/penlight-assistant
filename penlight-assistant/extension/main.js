@@ -82,13 +82,12 @@ class App {
       const urlObj = new URL(window.location.href);
       const castParam = urlObj.searchParams.get("auto_cast") || urlObj.searchParams.get("cast");
       const isSpecial = urlObj.searchParams.get("special") === "1" || urlObj.searchParams.get("special") === "true";
+      const live = urlObj.searchParams.get("live"), show = urlObj.searchParams.get("show") || urlObj.searchParams.get("day");
 
-      if (!castParam && !isSpecial) return false;
+      if (!castParam && !isSpecial && !live) return false;
 
       // リロード時に二重実行されないよう、アドレスバーからパラメータを消去
-      urlObj.searchParams.delete("auto_cast");
-      urlObj.searchParams.delete("cast");
-      urlObj.searchParams.delete("special");
+      ["auto_cast", "cast", "special", "live", "show", "day"].forEach(k => urlObj.searchParams.delete(k));
       window.history.replaceState({}, document.title, urlObj.pathname + urlObj.search + urlObj.hash);
 
       // 1. &special=1 が指定されている場合、「特殊色」トグル（ps-toggle-variant）と内部状態（showVariant）をONにする
@@ -101,17 +100,54 @@ class App {
         this.ui.renderList();
       }
 
-      if (!castParam) return false;
+      // 2. 出演者: live と show があれば、ポータルの events.json から全員の名前を読む（人数が多いと auto_cast は途中までしか入らない）
+      //    読めなければ、URLの auto_cast を使う
+      let castText = castParam || "", partial = false;
+      if (live && show) {
+        const names = await this.fetchLiveCast(live, show);
+        if (names) castText = names.join(",");
+        else partial = !!castParam;
+      }
+      if (!castText) return false;
 
-      // 2. 抽出処理を直接実行（モーダルを経由しないので待ち時間に左右されない）
+      // 3. 抽出処理を直接実行（モーダルを経由しないので待ち時間に左右されない）
       //    別のライブのURLから来たので、前回の追加予定は戻さない
       this.store.forgetSavedSelection();
-      await this.ui.extractFromText(castParam);
+      await this.ui.extractFromText(castText);
+      if (partial) this.ui.showToast("ポータルから出演者を読めなかったため、リンクに入っている分だけ追加しました。人数が多いライブでは、全員そろっていないことがあります。", true);
       return true;
     } catch (e) {
       console.error("Penlight Assistant: Auto extract failed", e);
     }
     return false;
+  }
+  /**
+   * URLの live（ライブのID）と show（公演のID）から、ポータルの events.json にある、その公演のペンライト用の出演者を読む
+   *   公演はIDで探す（同じ日に昼・夜の公演があっても取り違えない）。IDで見つからないときだけ、公演の名前（Day1 昼 など）で探す。
+   *   名前で探すときに同じ名前の公演が2つ以上あれば、取り違えないよう使わない
+   *   読めないときは null（呼び出し側で URL の auto_cast を使う）
+   */
+  async fetchLiveCast(live, show) {
+    const norm = v => String(v || "").normalize("NFKC").replace(/[\s-]+/g, "").toLowerCase();
+    const id = norm(live), d = norm(show);
+    const only = list => list.length === 1 ? list[0] : null;
+    const keyOf = sc => norm(String(sc.label || "").split(/[:：]/)[0]);
+    for (const url of CONFIG.EVENTS_URLS) {
+      try {
+        const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000);
+        const res = await fetch(url, { cache: "no-cache", signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) continue;
+        const data = await res.json(), events = Array.isArray(data) ? data : (data.events || []);
+        const ev = events.find(e => norm(e.id) === id);
+        if (!ev) continue;
+        const scs = ev.schedules || [];
+        const sc = scs.find(x => x.id && norm(x.id) === d) || only(scs.filter(x => keyOf(x) === d)) || only(scs.filter(x => norm(x.title) === d)) || only(scs);
+        const names = sc ? (sc.penlightNames || sc.castNames || []) : [];
+        return names.length ? names : null;
+      } catch (e) { /* 次のURLを試す */ }
+    }
+    return null;
   }
   async executeAutoAdd() {
     const rank = this.siteAdapter.getRankCalculator();

@@ -31,6 +31,11 @@ class ColorGrouper {
       const th = table[store.familyStrength];
       if (th != null) clusters = ColorGrouper.completeLinkage(clusters, th);
     }
+    // 2') 自動: 上限の色数を超えるときだけ、近い組から順に、収まるまでまとめる（同系色・強の範囲まで）
+    if (mode === "fit") {
+      const table = CONFIG.FAMILY_THRESHOLDS[is361 ? "361" : "56"];
+      clusters = ColorGrouper.fitLinkage(clusters, table.strong, CONFIG.MAX_COLORS);
+    }
 
     // 3) 出力（並び順）
     //    まとめているとき・「公式の順」のとき: 書き込む色（代表コード）の公式の順
@@ -69,6 +74,30 @@ class ColorGrouper {
       out.push(...list);
     });
     return out;
+  }
+
+  /**
+   * 色数が target 以下になるまでだけ、まとめる。ブランドをまたいで、いちばん近い組（同じ頭文字の中・距離 th 以内）から順に1組ずつ。
+   * 同系色の「強・中・弱」のように距離で一律にまとめるのと違い、必要な分しかまとめないので、色の変わる人が最小限になる
+   */
+  static fitLinkage(clusters, th, target) {
+    const list = clusters.map(c => c.slice());
+    const colors = () => list.filter(c => c[0].pen !== "--").length;
+    while (colors() > target) {
+      let best = null;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i][0].pen === "--") continue;
+        for (let j = i + 1; j < list.length; j++) {
+          if (list[j][0].pen === "--" || list[i][0].code.prefix !== list[j][0].code.prefix) continue;
+          const d = ColorGrouper.linkage(list[i], list[j]);
+          if (d >= 0 && d <= th && (!best || d < best.d)) best = { i, j, d };
+        }
+      }
+      if (!best) break;   // これ以上は、色が離れすぎるのでまとめない
+      list[best.i] = list[best.i].concat(list[best.j]).sort((a, b) => a.idx - b.idx);
+      list.splice(best.j, 1);
+    }
+    return list;
   }
 
   static dist(x, y) { return ColorUtil.penDist(x.lch, y.lch, x.code.block === y.code.block); }

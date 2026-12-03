@@ -2,7 +2,7 @@
  * Penlight Assistant - ブックマークレット用（自動生成ファイル）
  * ※このファイルは GitHub Actions が自動で作ります。直接編集しないでください。
  * 元ファイル: config.js, utils.js, grouper.js, data.js, site.js, styles.js, ui.js, main.js
- * version: 4.7.0 / build: 2026-11-30T18:45:27.476Z
+ * version: 4.7.1 / build: 2026-12-03T03:42:02.495Z
  */
 (() => {
 "use strict";
@@ -13,7 +13,7 @@
  * バージョン、スプシID、しきい値、56色名など。数値の調整はこのファイルだけで完結します。
  */
 
-const CURRENT_VERSION = "4.7.0";
+const CURRENT_VERSION = "4.7.1";
 
 const CONFIG = {
   GITHUB_REPO: "kqkk1/penlight-assistant",
@@ -25,6 +25,9 @@ const CONFIG = {
   CACHE_EXPIRY: 24 * 60 * 60 * 1000,
   QUEUE_EXPIRY: 12 * 60 * 60 * 1000, // 追加予定を、ページを開き直しても戻せる時間
   MAX_COLORS: 50,
+  // ポータルの公演データ（ペンライト設定のリンクの live / day から、出演者全員の名前を読む）。上から順に試す
+  //   （jsDelivr は数時間前の内容のことがあるが、ほかが読めないときの予備）
+  EVENTS_URLS: ["https://kqkk1.github.io/live-checker/events.json", "https://raw.githubusercontent.com/kqkk1/live-checker/main/events.json", "https://cdn.jsdelivr.net/gh/kqkk1/live-checker@main/events.json"],
   TITLE_MAX: 12, // 公式サイトのタイトル欄の文字数上限
   // 同系色まとめのしきい値（ColorUtil.penDist の距離）。グループ内の全員がこの距離以内のときだけまとめる
   FAMILY_THRESHOLDS: {
@@ -43,6 +46,7 @@ const CONFIG = {
   MERGE_OPTIONS: [
     { id: "none",   mode: "none",   label: "なし",       hint: "まとめずに1人1色で登録します" },
     { id: "exact",  mode: "exact",  label: "完全一致",   hint: "同じペンラコードの人を、連名で1色にまとめます" },
+    { id: "fit",    mode: "fit",    label: "自動",       hint: "上限の色数を超えるときだけ、近い色から順に、収まるまでまとめます（同系色・強の範囲まで）。超えないときは完全一致と同じです" },
     { id: "weak",   mode: "family", strength: "weak",   label: "同系色・弱" },
     { id: "medium", mode: "family", strength: "medium", label: "同系色・中" },
     { id: "strong", mode: "family", strength: "strong", label: "同系色・強" }
@@ -236,6 +240,11 @@ class ColorGrouper {
       const th = table[store.familyStrength];
       if (th != null) clusters = ColorGrouper.completeLinkage(clusters, th);
     }
+    // 2') 自動: 上限の色数を超えるときだけ、近い組から順に、収まるまでまとめる（同系色・強の範囲まで）
+    if (mode === "fit") {
+      const table = CONFIG.FAMILY_THRESHOLDS[is361 ? "361" : "56"];
+      clusters = ColorGrouper.fitLinkage(clusters, table.strong, CONFIG.MAX_COLORS);
+    }
 
     // 3) 出力（並び順）
     //    まとめているとき・「公式の順」のとき: 書き込む色（代表コード）の公式の順
@@ -274,6 +283,30 @@ class ColorGrouper {
       out.push(...list);
     });
     return out;
+  }
+
+  /**
+   * 色数が target 以下になるまでだけ、まとめる。ブランドをまたいで、いちばん近い組（同じ頭文字の中・距離 th 以内）から順に1組ずつ。
+   * 同系色の「強・中・弱」のように距離で一律にまとめるのと違い、必要な分しかまとめないので、色の変わる人が最小限になる
+   */
+  static fitLinkage(clusters, th, target) {
+    const list = clusters.map(c => c.slice());
+    const colors = () => list.filter(c => c[0].pen !== "--").length;
+    while (colors() > target) {
+      let best = null;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i][0].pen === "--") continue;
+        for (let j = i + 1; j < list.length; j++) {
+          if (list[j][0].pen === "--" || list[i][0].code.prefix !== list[j][0].code.prefix) continue;
+          const d = ColorGrouper.linkage(list[i], list[j]);
+          if (d >= 0 && d <= th && (!best || d < best.d)) best = { i, j, d };
+        }
+      }
+      if (!best) break;   // これ以上は、色が離れすぎるのでまとめない
+      list[best.i] = list[best.i].concat(list[best.j]).sort((a, b) => a.idx - b.idx);
+      list.splice(best.j, 1);
+    }
+    return list;
   }
 
   static dist(x, y) { return ColorUtil.penDist(x.lch, y.lch, x.code.block === y.code.block); }
@@ -354,7 +387,7 @@ class Store {
       localStorage.setItem(CONFIG.KEYS.MERGE, mm);
       localStorage.removeItem(CONFIG.KEYS.DUP);
     }
-    this.mergeMode = ["none", "exact", "family"].includes(mm) ? mm : "none";
+    this.mergeMode = ["none", "exact", "fit", "family"].includes(mm) ? mm : "none";
     const fs = localStorage.getItem(CONFIG.KEYS.STRENGTH);
     this.familyStrength = ["weak", "medium", "strong"].includes(fs) ? fs : "weak";
     this.searchQuery = ""; this.selectedUnit = "";
@@ -783,7 +816,7 @@ const PS_STYLES = `
   .ps-seg input[type="radio"] { position:absolute; opacity:0; pointer-events:none; }
   .ps-seg > label:has(input:checked) { background:var(--ps-sel); color:var(--ps-sel-fg); }
   .ps-seg > label:has(input:focus-visible) { outline:2px solid var(--ps-accent); outline-offset:1px; }
-  .ps-merge { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:2px; padding:3px; border:1px solid var(--ps-line); border-radius:11px; }
+  .ps-merge { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:2px; padding:3px; border:1px solid var(--ps-line); border-radius:11px; }
   .ps-merge button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; min-height:44px; padding:4px 2px; border:0; border-radius:8px; background:transparent; color:var(--ps-muted); font-size:11px; font-weight:600; line-height:1.25; transition:background-color .15s, color .15s; }
   .ps-merge button:hover { color:var(--ps-text); }
   .ps-merge button.active { background:var(--ps-sel); color:var(--ps-sel-fg); }
@@ -826,7 +859,9 @@ const PS_STYLES = `
   .ps-meter i { display:block; height:100%; width:0; border-radius:2px; background:var(--ps-ok); transition:width .25s, background-color .25s; }
   .ps-meter.near i { background:var(--ps-gold); } .ps-meter.over i { background:var(--ps-warn); }
   .ps-limit { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin-top:8px; padding:8px 10px; border-radius:10px; background:var(--ps-warn-soft); color:var(--ps-warn); font-size:12px; font-weight:600; line-height:1.5; }
-  .ps-limit .ps-btn { min-height:28px; padding:0 10px; font-size:12px; }
+  .ps-limit > span { flex:1 1 auto; min-width:0; }
+  .ps-limit .ps-btn { min-height:32px; padding:0 12px; font-size:12px; margin-left:auto; flex-shrink:0; }
+  @media (max-width: 480px) { .ps-limit { gap:8px; } .ps-limit .ps-btn { min-height:36px; width:100%; margin-left:0; } }
   #ps-queue-list { display:none; flex-wrap:wrap; gap:6px; overflow-y:auto; align-content:flex-start; margin:8px -4px -4px; padding:9px 4px 4px; background:linear-gradient(var(--ps-line),var(--ps-line)) 4px 0 / calc(100% - 8px) 1px no-repeat; }
   /* 閉じているとき: 登録される色を小さな丸で並べる（押すと開く）。2行まで */
   #ps-qdots { display:none; flex-wrap:wrap; gap:4px; width:100%; max-height:28px; overflow:hidden; margin:6px 0 0; padding:2px 0; border:0; border-radius:6px; background:transparent; cursor:pointer; }
@@ -963,6 +998,7 @@ const PS_STYLES = `
   .ps-rv-code { font-variant-numeric:tabular-nums; font-weight:500; opacity:.85; }
   .ps-ovl { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:8px 0 0; padding:8px 10px; border-radius:10px; background:var(--ps-warn-soft); color:var(--ps-warn); font-size:12px; font-weight:600; line-height:1.5; }
   .ps-ovl .ps-btn { min-height:28px; padding:0 10px; font-size:12px; margin-left:auto; }
+  @media (max-width: 480px) { .ps-merge { grid-template-columns:repeat(3, minmax(0,1fr)); } }
   @media (max-width: 480px) { .ps-rv-row { flex-direction:column; align-items:stretch; gap:6px; } .ps-rv-seg > button { min-height:40px; } }
   .ps-modal-actions { display:flex; justify-content:flex-end; gap:8px; }
   .ps-modal-actions .ps-btn { min-height:38px; padding:0 18px; font-size:13px; }
@@ -1638,7 +1674,7 @@ class UIManager {
       this.renderMergeCounts(counts);
       if (colorCount > max) {
         const sug = this.suggestMerge(counts);
-        e.limit.style.display = "block";
+        e.limit.style.display = "flex";   // 文字とボタンの間隔は styles.js の .ps-limit（flex）で決める
         e.limit.innerHTML = sug
           ? `${psIcon("alert")}<span>${max}色を超えています。</span><button type="button" class="ps-btn ps-btn-primary" data-apply="${sug.opt.id}">「${sug.opt.label}」でまとめる（${sug.count}色）</button>`
           : `${psIcon("alert")}<span>${max}色を超えています。まとめても収まらないので、選択を減らしてください。</span>`;
@@ -1908,13 +1944,12 @@ class App {
       const urlObj = new URL(window.location.href);
       const castParam = urlObj.searchParams.get("auto_cast") || urlObj.searchParams.get("cast");
       const isSpecial = urlObj.searchParams.get("special") === "1" || urlObj.searchParams.get("special") === "true";
+      const live = urlObj.searchParams.get("live"), show = urlObj.searchParams.get("show") || urlObj.searchParams.get("day");
 
-      if (!castParam && !isSpecial) return false;
+      if (!castParam && !isSpecial && !live) return false;
 
       // リロード時に二重実行されないよう、アドレスバーからパラメータを消去
-      urlObj.searchParams.delete("auto_cast");
-      urlObj.searchParams.delete("cast");
-      urlObj.searchParams.delete("special");
+      ["auto_cast", "cast", "special", "live", "show", "day"].forEach(k => urlObj.searchParams.delete(k));
       window.history.replaceState({}, document.title, urlObj.pathname + urlObj.search + urlObj.hash);
 
       // 1. &special=1 が指定されている場合、「特殊色」トグル（ps-toggle-variant）と内部状態（showVariant）をONにする
@@ -1927,17 +1962,54 @@ class App {
         this.ui.renderList();
       }
 
-      if (!castParam) return false;
+      // 2. 出演者: live と show があれば、ポータルの events.json から全員の名前を読む（人数が多いと auto_cast は途中までしか入らない）
+      //    読めなければ、URLの auto_cast を使う
+      let castText = castParam || "", partial = false;
+      if (live && show) {
+        const names = await this.fetchLiveCast(live, show);
+        if (names) castText = names.join(",");
+        else partial = !!castParam;
+      }
+      if (!castText) return false;
 
-      // 2. 抽出処理を直接実行（モーダルを経由しないので待ち時間に左右されない）
+      // 3. 抽出処理を直接実行（モーダルを経由しないので待ち時間に左右されない）
       //    別のライブのURLから来たので、前回の追加予定は戻さない
       this.store.forgetSavedSelection();
-      await this.ui.extractFromText(castParam);
+      await this.ui.extractFromText(castText);
+      if (partial) this.ui.showToast("ポータルから出演者を読めなかったため、リンクに入っている分だけ追加しました。人数が多いライブでは、全員そろっていないことがあります。", true);
       return true;
     } catch (e) {
       console.error("Penlight Assistant: Auto extract failed", e);
     }
     return false;
+  }
+  /**
+   * URLの live（ライブのID）と show（公演のID）から、ポータルの events.json にある、その公演のペンライト用の出演者を読む
+   *   公演はIDで探す（同じ日に昼・夜の公演があっても取り違えない）。IDで見つからないときだけ、公演の名前（Day1 昼 など）で探す。
+   *   名前で探すときに同じ名前の公演が2つ以上あれば、取り違えないよう使わない
+   *   読めないときは null（呼び出し側で URL の auto_cast を使う）
+   */
+  async fetchLiveCast(live, show) {
+    const norm = v => String(v || "").normalize("NFKC").replace(/[\s-]+/g, "").toLowerCase();
+    const id = norm(live), d = norm(show);
+    const only = list => list.length === 1 ? list[0] : null;
+    const keyOf = sc => norm(String(sc.label || "").split(/[:：]/)[0]);
+    for (const url of CONFIG.EVENTS_URLS) {
+      try {
+        const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000);
+        const res = await fetch(url, { cache: "no-cache", signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) continue;
+        const data = await res.json(), events = Array.isArray(data) ? data : (data.events || []);
+        const ev = events.find(e => norm(e.id) === id);
+        if (!ev) continue;
+        const scs = ev.schedules || [];
+        const sc = scs.find(x => x.id && norm(x.id) === d) || only(scs.filter(x => keyOf(x) === d)) || only(scs.filter(x => norm(x.title) === d)) || only(scs);
+        const names = sc ? (sc.penlightNames || sc.castNames || []) : [];
+        return names.length ? names : null;
+      } catch (e) { /* 次のURLを試す */ }
+    }
+    return null;
   }
   async executeAutoAdd() {
     const rank = this.siteAdapter.getRankCalculator();

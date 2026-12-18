@@ -1,5 +1,5 @@
 {
-"updatedAt": "2026-12-18T14:48:30.938Z",
+"updatedAt": "2026-12-18T15:08:37.309Z",
 "sheets": ["765AS","ミリオン","学マス","デレマス","シャニマス","SideM","876","その他"],
 "items": {
 "765AS": [
@@ -313,12 +313,12 @@
 {"n":"シーズ","c":"#008E74","p_361":"GB3-3","p_56":"GB3-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":37},
 {"n":"コメティック","c":"#666666","p_361":"H1-1","p_56":"H1-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":38},
 {"n":"I'm a Cutie Finder","c":"#FFD4F5","p_361":"V5-2","p_56":"V5-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":39},
-{"n":"Fumage","c":"#2A5D79","p_361":"GB5-2","p_56":"GB5-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":40},
+{"n":"Fumage","c":"#2A5D79","p_361":"B1-2","p_56":"B1-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":40},
 {"n":"SonicHeart","c":"#EBF55A","p_361":"Y5-1","p_56":"Y5-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":41},
 {"n":"ΣDesire","c":"#282928","p_361":"H1-1","p_56":"H1-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":42},
 {"n":"ザ・ふたりトラベラー","c":"#FBC600","p_361":"O4-1","p_56":"O4-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":43},
 {"n":"彼岸流","c":"#E7001D","p_361":"R1-1","p_56":"R1-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":44},
-{"n":"No 1 feel alone","c":"#AFCBEB","p_361":"B9-2","p_56":"B9-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":45}
+{"n":"No 1 feel alone","c":"#AFCBEB","p_361":"B6-3","p_56":"B6-1","unit":"ユニット","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"シャニマス","role":"unit_color","rawIndex":45}
 ],
 "SideM": [
 {"n":"SideM","c":"#00BA74","p_361":"G3-5","p_56":"G3-1","unit":"ブランド","c_v":"","p_v_361":"","p_v_56":"","sort_code":"","brand":"SideM","role":"brand","rawIndex":1},
